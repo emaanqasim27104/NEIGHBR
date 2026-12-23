@@ -1,0 +1,86 @@
+name: UI previews
+on:
+  push:
+    paths: ['.github/workflows/screens.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 51325651356
+          github-token: ${{ github.token }}
+          name: NEIGHBR-web
+          path: site
+      - run: pip install playwright
+      - run: |
+          mkdir shots
+          sed -i '/^_flutter.loader.load(/,$d' site/flutter_bootstrap.js
+          echo '_flutter.loader.load({config:{canvasKitBaseUrl:"http://localhost:8031/canvaskit/"}});' >>site/flutter_bootstrap.js
+          python -m http.server 8031 -d site &
+          python - <<'PY'
+          from playwright.sync_api import sync_playwright
+          import json
+          pw=sync_playwright().start()
+          b=pw.chromium.launch(executable_path='/usr/bin/google-chrome',args=['--no-sandbox','--enable-unsafe-swiftshader'])
+          def new(w,h):
+           p=b.new_page(viewport={'width':w,'height':h},device_scale_factor=1.5)
+           def mock(r):
+            u=r.request.url
+            result={'access_token':'demo','user':{'id':'a'}} if 'token' in u else [dict(id=k,label=v,admin=False) for k,v in [('a','House 12'),('b','House 18'),('c','Administrator')]] if 'members' in u else [dict(id=31-i,kind=k,title=t,detail=d,status=None,owner='a',recipient=None,amount=v,history=[]) for i,(k,t,d,v) in enumerate([('Notice','Community clean-up','Meet at the park on Sunday at 9 am. Bring gloves.',0),('Issue','Streetlight out','Lane 2 • Opposite the park gate',0),('Maintenance','Repair the park benches','Two seats need replacement.',0),('Discussion','Weekend cricket','Anyone up for a game on Saturday?',0),('Private','Driveway access','Please leave space by the side gate.',0),('Contribution','Monthly dues','January',2000),('Expense','Garden supplies','Compost and seeds',500)])]
+            r.fulfill(json=result,headers={'Access-Control-Allow-Origin':'*'})
+           p.route('**/*.supabase.co/**',mock)
+           p.on('pageerror',lambda e:print(str(e)[:100]))
+           p.goto('http://localhost:8031/')
+           p.wait_for_timeout(4200)
+           return p
+          def snap(p,n):
+           p.wait_for_timeout(580)
+           p.screenshot(path='shots/'+n+'.png')
+          def click(p,x,y):p.mouse.click(x,y);p.wait_for_timeout(400)
+          for w,h,pre in [(390,844,'phone'),(1440,960,'desktop')]:
+           p=new(w,h)
+           def shot(n):snap(p,pre+'-'+n)
+           shot('login')
+           click(p,w//2,356)
+           shot('reset')
+           click(p,w//2,180)
+           p.keyboard.type('demo@example.com')
+           click(p,w//2,245)
+           shot('password')
+           click(p,w//2,286)
+           shot('return')
+           p.goto('http://localhost:8031/')
+           p.wait_for_timeout(3000)
+           click(p,w//2,310)
+           shot('home')
+           for i,n in enumerate(['home','issues','community','repairs','finance']):
+            if w<600:click(p,39+i*78,803)
+            else:click(p,92,116+i*64)
+            shot(n)
+            if not i:
+             for x,y,k in ([(60,390,'issue'),(175,390,'private'),(75,446,'maintenance')] if w<600 else [(355,278,'issue'),(465,278,'private'),(605,278,'maintenance')]):
+              click(p,x,y)
+              shot(k)
+              p.keyboard.press('Escape')
+              p.wait_for_timeout(500)
+            if i==2:
+             click(p,66 if w<600 else 350,390 if w<600 else 278)
+             shot('discussion')
+             p.keyboard.press('Escape')
+             p.wait_for_timeout(500)
+           p.reload()
+           p.wait_for_timeout(2600)
+           click(p,w//2,312)
+           click(p,55 if w<600 else 345,376 if w<600 else 263)
+           shot('issue2')
+           p.close()
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NEIGHBR-screens
+          path: shots
