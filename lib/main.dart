@@ -6,17 +6,63 @@ import 'backend.dart';
 import 'model.dart';
 
 const url = String.fromEnvironment('URL'), key = String.fromEnvironment('KEY');
-const iris = Color(0xff5246df);
+const iris = Color(0xff204e40),
+    ink = Color(0xff19352e),
+    paper = Color(0xfffafaf6),
+    muted = Color(0xff5c7068),
+    line = Color(0xffe3e7df);
+TextStyle display(double size) => TextStyle(
+  fontFamily: 'Newsreader',
+  fontSize: size,
+  letterSpacing: -size * .037,
+  height: 1.12,
+  color: ink,
+);
+const small = TextStyle(
+  fontWeight: FontWeight.w600,
+  fontSize: 13,
+  color: muted,
+);
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(
     MaterialApp(
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: iris, primary: iris),
-        scaffoldBackgroundColor: const Color(0xfff5f5fb),
-        inputDecorationTheme: const InputDecorationTheme(
-          filled: true, fillColor: Colors.white, border: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(18)),borderSide: BorderSide.none),
+        fontFamily: 'Manrope',
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: iris,
+          primary: iris,
+          surface: paper,
+          onSurface: ink,
+        ),
+        scaffoldBackgroundColor: paper,
+        splashFactory: InkSparkle.splashFactory,
+        dividerColor: line,
+        filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(
+            minimumSize: const Size(48, 52),
+            textStyle: const TextStyle(
+              fontFamily: 'Manrope',
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+        inputDecorationTheme: InputDecorationTheme(
+          filled: true,
+          fillColor: Colors.white,
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 18,
+            vertical: 19,
+          ),
+          labelStyle: const TextStyle(color: muted, fontSize: 14),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(15),
+            borderSide: const BorderSide(color: line),
+          ),
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(15)),
         ),
       ),
       home: const Board(),
@@ -56,7 +102,9 @@ class _Board extends State<Board> {
   void initState() {
     super.initState();
     if (db != null) {
-      id = ''; search='';
+      id = '';
+      search = '';
+      searching = false;
       members = {};
       records = [];
       if (db!.uid != null) refresh();
@@ -232,52 +280,83 @@ class _Board extends State<Board> {
     });
   }
 
-  bool recovery=false, sent=false;
-  final code=TextEditingController();
-  String recoveryEmail='';
+  bool recovery = false, sent = false;
+  final code = TextEditingController();
+  String recoveryEmail = '';
   Future<void> requestCode() async {
-    final address=email.text.trim();
-    if(!address.contains('@')) throw Exception('Enter your account email first.');
-    await db!.send('auth/v1/recover',{'email':address});
-    recoveryEmail=address;
+    final address = email.text.trim();
+    if (!address.contains('@'))
+      throw Exception('Enter your account email first.');
+    await db!.send('auth/v1/recover', {'email': address});
+    recoveryEmail = address;
     code.clear();
     password.clear();
-    sent=true;
+    sent = true;
   }
 
   Future<void> setPassword() async {
-    if(password.text.length<10 || code.text.trim().isEmpty) {
-      throw Exception('Paste the reset link and at least 10 password characters.');
+    if (password.text.length < 10 || code.text.trim().isEmpty) {
+      throw Exception(
+        'Paste the reset link and at least 10 password characters.',
+      );
     }
-    final link=Uri.tryParse(code.text.trim());
-    final hash=link?.queryParameters['token'];
-    if(link==null || link.scheme!='https' || link.host!=Uri.parse(url).host ||
-        link.path!='/auth/v1/verify' || link.queryParameters['type']!='recovery' ||
-        hash==null || hash.isEmpty) {
-      throw Exception('Copy the unopened Reset password link from your latest email.');
+    final link = Uri.tryParse(code.text.trim());
+    final hash = link?.queryParameters['token'];
+    if (link == null ||
+        link.scheme != 'https' ||
+        link.host != Uri.parse(url).host ||
+        link.path != '/auth/v1/verify' ||
+        link.queryParameters['type'] != 'recovery' ||
+        hash == null ||
+        hash.isEmpty) {
+      throw Exception(
+        'Copy the unopened Reset password link from your latest email.',
+      );
     }
-    final result=await db!.send('auth/v1/verify',{'token_hash':hash,'type':'recovery'});
-    if((result['user']['email'] as String).toLowerCase()!=recoveryEmail.toLowerCase()){
+    final result = await db!.send('auth/v1/verify', {
+      'token_hash': hash,
+      'type': 'recovery',
+    });
+    if ((result['user']['email'] as String).toLowerCase() !=
+        recoveryEmail.toLowerCase()) {
       throw Exception('The email does not match. Request a new link.');
     }
-    final response=await http.put(Uri.parse('$url/auth/v1/user'),
-      headers:{...db!.headers,'Authorization':'Bearer ${result['access_token']}'},
-      body:jsonEncode({'password':password.text})).timeout(const Duration(seconds:20));
+    final response = await http
+        .put(
+          Uri.parse('$url/auth/v1/user'),
+          headers: {
+            ...db!.headers,
+            'Authorization': 'Bearer ${result['access_token']}',
+          },
+          body: jsonEncode({'password': password.text}),
+        )
+        .timeout(const Duration(seconds: 20));
     code.clear();
-    sent=false;
-    if(response.statusCode!=200) throw Exception('Password update failed. Request another link and choose a strong password.');
-    recovery=false;
-    await db!.signInWithPassword(email:recoveryEmail,password:password.text);
+    sent = false;
+    if (response.statusCode != 200)
+      throw Exception(
+        'Password update failed. Request another link and choose a strong password.',
+      );
+    recovery = false;
+    await db!.signInWithPassword(email: recoveryEmail, password: password.text);
     password.clear();
   }
 
+  bool searching = false;
   String search = '';
-  void navigate(int i) => setState(() {tab=i; search='';});
-  IconData symbol(String k) => switch(k) {
-    'Alert'=>Icons.campaign_rounded,'Notice'=>Icons.push_pin_outlined,
-    'Maintenance'=>Icons.handyman_outlined,'Issue'=>Icons.flag_outlined,
-    'Private'=>Icons.lock_outline,'Discussion'=>Icons.forum_outlined,
-    _=>Icons.account_balance_wallet_outlined,
+  void navigate(int i) => setState(() {
+    tab = i;
+    search = '';
+    searching = false;
+  });
+  IconData symbol(String k) => switch (k) {
+    'Alert' => Icons.campaign_rounded,
+    'Notice' => Icons.push_pin_outlined,
+    'Maintenance' => Icons.handyman_outlined,
+    'Issue' => Icons.flag_outlined,
+    'Private' => Icons.lock_outline,
+    'Discussion' => Icons.forum_outlined,
+    _ => Icons.account_balance_wallet_outlined,
   };
 
   Widget card(RowData r) {
@@ -286,17 +365,36 @@ class _Board extends State<Board> {
     final can =
         k == 'Discussion' || k == 'Private' || admin && stages.containsKey(k);
     return Card(
-      color: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.zero,
+        side: BorderSide.none,
+      ),
+      color: paper,
       elevation: 0,
-      margin: const EdgeInsets.only(bottom: 10),
+      margin: EdgeInsets.zero,
       child: ExpansionTile(
-        shape: const Border(),
+        tilePadding: const EdgeInsets.symmetric(vertical: 10),
+        collapsedShape: const Border(bottom: BorderSide(color: line)),
+        shape: const Border(bottom: BorderSide(color: line)),
         leading: CircleAvatar(
-          backgroundColor: k=='Alert'||k=='Issue'?const Color(0xffffe7db):const Color(0xffeeecff),
-          child: Icon(symbol(k),color:k=='Alert'||k=='Issue'?const Color(0xffad4218):iris)),
+          backgroundColor: k == 'Alert' || k == 'Issue'
+              ? const Color(0xffffe7db)
+              : const Color(0xffe8efe8),
+          child: Icon(
+            symbol(k),
+            size: 19,
+            color: k == 'Alert' || k == 'Issue'
+                ? const Color(0xffad4218)
+                : iris,
+          ),
+        ),
         title: Text(
           r['title'],
-          style: const TextStyle(fontWeight: FontWeight.w600),
+          style: const TextStyle(
+            fontSize: 16,
+            letterSpacing: -.35,
+            fontWeight: FontWeight.w700,
+          ),
         ),
         subtitle: Text(
           [
@@ -304,7 +402,8 @@ class _Board extends State<Board> {
             if (r['id'] != null) '#${r['id']}',
             if (status != null) status,
             if (r['amount'] > 0) 'Rs ${r['amount']}',
-          ].join(' · '),
+          ].join('  ·  '),
+          style: small,
         ),
         expandedCrossAxisAlignment: CrossAxisAlignment.start,
         childrenPadding: const EdgeInsets.all(18),
@@ -338,159 +437,466 @@ class _Board extends State<Board> {
               admin ||
               ['Issue', 'Private', 'Maintenance', 'Discussion'].contains(k),
         );
-    final wide=MediaQuery.sizeOf(context).width>=960 && id.isNotEmpty;
-    final shown=list.where((r)=>[r['title'],r['kind'],r['detail'],r['status'],r['id']].join(' ').toLowerCase().contains(search.toLowerCase()));
-    return Scaffold(
-      appBar: AppBar(
-        backgroundColor: Colors.white,toolbarHeight:72,
-        leading: const Icon(Icons.holiday_village_rounded,color:iris,size:34),
-        titleSpacing:0,
-        title: const Text('neighbr',style:TextStyle(fontWeight:FontWeight.w900,letterSpacing:-1.4,fontSize:27)),
-        actions: [
-          if(id.isNotEmpty) Text(members[id]??'',style:const TextStyle(fontWeight:FontWeight.bold)),
-          if (db == null)
-            PopupMenuButton<String>(
-              tooltip: 'Switch demo user',
-              onSelected: (x) => setState(() {
-                id = x; search='';
-                admin = id == 'c';
-                tab = 0;
-              }),
-              itemBuilder: (_) => [
-                for (final x in houses.keys)
-                  PopupMenuItem(value: x, child: Text(houses[x]!)),
-              ],
-            )
-          else ...[
-            IconButton(
-              onPressed: busy ? null : () => refresh(),
-              icon: const Icon(Icons.refresh),
-            ),
-            IconButton(
-              onPressed: busy
-                  ? null
-                  : () => refresh(() async {
-                      await db!.signOut();
-                      id = ''; search='';
-                      admin = false;
-                      records = [];
-                      members = {};
-                      tab = 0;
-                    }),
-              icon: const Icon(Icons.logout),
-            ),
-          ],
-        ],
+    final wide = MediaQuery.sizeOf(context).width >= 960 && id.isNotEmpty;
+    final shown = list.where(
+      (r) => [
+        r['title'],
+        r['kind'],
+        r['detail'],
+        r['status'],
+        r['id'],
+      ].join(' ').toLowerCase().contains(search.toLowerCase()),
+    );
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    final duration = Duration(milliseconds: reduce ? 0 : 360);
+    final phone = MediaQuery.sizeOf(context).width < 650;
+    Widget scene(double height) => ClipRRect(
+      borderRadius: BorderRadius.circular(22),
+      child: TweenAnimationBuilder<double>(
+        tween: Tween(begin: reduce ? 1.0 : 0.0, end: 1.0),
+        duration: Duration(milliseconds: reduce ? 0 : 1150),
+        curve: Curves.easeOutCubic,
+        builder: (_, v, __) => CustomPaint(
+          painter: Skyline(v),
+          child: SizedBox(width: double.infinity, height: height),
+        ),
       ),
-      body: busy
-          ? const Center(child: CircularProgressIndicator())
-          : Row(children:[
-              if(wide) Container(width:218,color:Colors.white,padding:const EdgeInsets.all(16),
-                child:Column(children:[
-                  for(int i=0;i<labels.length;i++)
-                    Padding(padding:const EdgeInsets.only(bottom:8),child:ListTile(
-                      shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(16)),
-                      selected:i==tab,selectedTileColor:iris,selectedColor:Colors.white,
-                      leading:Icon(icons[i]),title:Text(labels[i]),onTap:()=>navigate(i))),
-                  const Spacer(),Text(db==null?'Demo workspace':'Community workspace'),
-                ])),
-              Expanded(child:Center(
+    );
+    Widget brand() => Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const Icon(Icons.holiday_village_rounded, size: 27, color: iris),
+        const SizedBox(width: 7),
+        Text(
+          'neighbr',
+          style: display(28).copyWith(fontWeight: FontWeight.w600, height: 1),
+        ),
+      ],
+    );
+    Widget reveal(Widget child) => AnimatedSwitcher(
+      duration: duration,
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeIn,
+      transitionBuilder: (child, a) => FadeTransition(
+        opacity: a,
+        child: SlideTransition(
+          position: Tween<Offset>(
+            begin: const Offset(0, .028),
+            end: Offset.zero,
+          ).animate(a),
+          child: child,
+        ),
+      ),
+      child: child,
+    );
+    Widget feedback() => Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Text(error, style: const TextStyle(color: Color(0xffa63c2e))),
+    );
+    if (busy)
+      return const Scaffold(
+        body: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+      );
+    if (id.isEmpty)
+      return Scaffold(
+        body: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 28),
               child: ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: id.isEmpty ? 460.0 : 1050.0),
-                child: ListView(
-                  key: ValueKey('$id-$tab'),
-                  padding: const EdgeInsets.all(18),
+                constraints: const BoxConstraints(maxWidth: 395),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (error.isNotEmpty)
-                      Text(error, style: const TextStyle(color: Colors.red)),
-                    if (id.isEmpty) ...[
-                      Text(recovery?'Set your password':'Resident sign in',
-                        style:const TextStyle(fontSize:26,fontWeight:FontWeight.bold)),
-                      const SizedBox(height:20),
-                      TextField(controller:email,enabled:!sent,keyboardType:TextInputType.emailAddress,
-                        decoration:const InputDecoration(labelText:'Email')),
-                      const SizedBox(height:12),
-                      if(sent)...[
-                        const Text('In your email, press and hold Reset password, then choose Copy link. Paste it below without opening it.'),
-                        const SizedBox(height:12),
-                        TextField(controller:code,obscureText:true,enableSuggestions:false,autocorrect:false,
-                          decoration:const InputDecoration(labelText:'Private reset link')),
-                        const SizedBox(height:12),
-                      ],
-                      if(!recovery || sent) TextField(controller:password,obscureText:true,
-                        decoration:InputDecoration(labelText:recovery?'New password (10+ characters)':'Password')),
-                      const SizedBox(height:18),
-                      FilledButton(onPressed:()=>refresh(() async {
-                        if(!recovery){
-                          await db!.signInWithPassword(email:email.text.trim(),password:password.text);
-                          password.clear();
-                        } else if(sent) {
-                          await setPassword();
-                        } else {
-                          await requestCode();
-                        }
-                      }),child:Text(!recovery?'Sign in':sent?'Save password and sign in':'Send reset email')),
-                      if(sent) TextButton(onPressed:()=>refresh(requestCode),child:const Text('Resend email')),
-                      TextButton(onPressed:()=>setState((){
-                        recovery=!recovery;sent=false;error='';password.clear();code.clear();
-                      }),child:Text(recovery?'Back to sign in':'Set or reset password')),
-                    ] else ...[
-                      Container(
-                        clipBehavior:Clip.antiAlias,
-                        decoration:BoxDecoration(color:iris,borderRadius:BorderRadius.circular(28)),
-                        child:LayoutBuilder(builder:(context,box){
-                          final narrow=box.maxWidth<620;
-                          return CustomPaint(painter:const Skyline(),child:Padding(
-                            padding:EdgeInsets.fromLTRB(24,26,narrow?18:300,narrow?144:36),
-                            child:DefaultTextStyle(style:const TextStyle(color:Colors.white,fontSize:15),
-                              child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-                                Text(db==null?'DEMO   /   ${members[id]}':'NEIGHBR   /   ${members[id]}',style:const TextStyle(letterSpacing:1.4,fontSize:12)),
-                                const SizedBox(height:12),
-                                Text(tab==0?'Your neighbourhood':labels[tab],style:TextStyle(fontSize:narrow?26:34,fontWeight:FontWeight.w800,letterSpacing:-1)),
-                                const SizedBox(height:10),
-                                if(tab==4)...[
-                                  for(final k in groups[4]) Text('$k • Rs ${list.where((r)=>r['kind']==k).fold<int>(0,(s,r)=>s+(r['amount'] as int))}'),
-                                  if(!admin) const Text('Your contributions and all community expenses'),
-                                ] else Text(['${list.where((r)=>r['kind']=='Notice').length} notices   /   ${list.where((r)=>r['kind']=='Alert').length} alerts','Track reports and private conversations','Announcements, discussions and directory','Follow maintenance requests'][tab]),
-                              ]))));
-                        })),
-                      const SizedBox(height:18),
-                      Wrap(spacing:10,runSpacing:10,children:[
-                        for(final k in actions)
-                          FilledButton.tonalIcon(style:FilledButton.styleFrom(backgroundColor:Colors.white,foregroundColor:iris,minimumSize:const Size(0,48)),
-                            icon:Icon(symbol(k),size:19),label:Text(k),onPressed:()=>edit(k)),
-                      ]),
-                      const SizedBox(height:20),
-                      Text(tab==0?'Latest activity':labels[tab],style:const TextStyle(fontWeight:FontWeight.w800,fontSize:22)),
-                      const SizedBox(height:12),
-                      TextField(key:ValueKey("search-$tab-$id"),onChanged:(v)=>setState(()=>search=v),
-                        decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Search by title, status or number')),
-                      const SizedBox(height:16),
-                      if (tab == 2)
-                        ExpansionTile(
-                          title: const Text('Directory'),
-                          children: [
-                            for (final name in members.values)
-                              ListTile(title: Text(name)),
-                          ],
-                        ),
-                      if (shown.isEmpty)
-                        const Center(child: Text('No records yet.')),
-                      for (final r in shown) card(r),
+                    Center(child: brand()),
+                    const SizedBox(height: 30),
+                    if (!sent) ...[
+                      scene(phone ? 128 : 158),
+                      const SizedBox(height: 32),
                     ],
+                    if (error.isNotEmpty) feedback(),
+                    reveal(
+                      Column(
+                        key: ValueKey('$recovery-$sent'),
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            recovery ? 'Set your password' : 'Welcome back',
+                            style: display(40),
+                          ),
+                          const SizedBox(height: 26),
+                          TextField(
+                            controller: email,
+                            enabled: !sent,
+                            keyboardType: TextInputType.emailAddress,
+                            decoration: const InputDecoration(
+                              labelText: 'Email',
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          if (sent) ...[
+                            const Text(
+                              'In your email, press and hold Reset password, then choose Copy link. Paste it below without opening it.',
+                            ),
+                            const SizedBox(height: 12),
+                            TextField(
+                              controller: code,
+                              obscureText: true,
+                              enableSuggestions: false,
+                              autocorrect: false,
+                              decoration: const InputDecoration(
+                                labelText: 'Private reset link',
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                          ],
+                          if (!recovery || sent)
+                            TextField(
+                              controller: password,
+                              obscureText: true,
+                              decoration: InputDecoration(
+                                labelText: recovery
+                                    ? 'New password (10+ characters)'
+                                    : 'Password',
+                              ),
+                            ),
+                          const SizedBox(height: 18),
+                          FilledButton(
+                            onPressed: () => refresh(() async {
+                              if (!recovery) {
+                                await db!.signInWithPassword(
+                                  email: email.text.trim(),
+                                  password: password.text,
+                                );
+                                password.clear();
+                              } else if (sent) {
+                                await setPassword();
+                              } else {
+                                await requestCode();
+                              }
+                            }),
+                            child: Text(
+                              !recovery
+                                  ? 'Sign in'
+                                  : sent
+                                  ? 'Save password and sign in'
+                                  : 'Send reset email',
+                            ),
+                          ),
+                          if (sent)
+                            TextButton(
+                              onPressed: () => refresh(requestCode),
+                              child: const Text('Resend email'),
+                            ),
+                          TextButton(
+                            onPressed: () => setState(() {
+                              recovery = !recovery;
+                              sent = false;
+                              error = '';
+                              password.clear();
+                              code.clear();
+                            }),
+                            child: Text(
+                              recovery
+                                  ? 'Back to sign in'
+                                  : 'Set or reset password',
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
               ),
             ),
-      )]),
-      bottomNavigationBar: wide || id.isEmpty
+          ),
+        ),
+      );
+    Future<void> choose() async {
+      if (actions.length == 1) {
+        await edit(actions.first);
+        return;
+      }
+      final kind = await showModalBottomSheet<String>(
+        context: context,
+        showDragHandle: true,
+        useSafeArea: true,
+        constraints: const BoxConstraints(maxWidth: 480),
+        builder: (ctx) => SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(22, 0, 22, 22),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Create', style: display(32)),
+                const SizedBox(height: 14),
+                for (final k in actions)
+                  ListTile(
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 5,
+                    ),
+                    leading: Icon(symbol(k), color: iris),
+                    title: Text(k),
+                    trailing: const Icon(
+                      Icons.arrow_forward_ios_rounded,
+                      size: 14,
+                    ),
+                    onTap: () => Navigator.pop(ctx, k),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+      if (kind != null && mounted) await edit(kind);
+    }
+
+    final who = members[id] ?? 'Resident';
+    final title = [
+      'Neighbourhood',
+      'Issues',
+      'Community',
+      'Repairs',
+      'Finance',
+    ][tab];
+    final header = Container(
+      padding: EdgeInsets.symmetric(horizontal: wide ? 44 : 20),
+      height: wide ? 86 : 68,
+      child: Row(
+        children: [
+          brand(),
+          const Spacer(),
+          if (wide) ...[
+            for (int i = 0; i < labels.length; i++)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 3),
+                child: TextButton(
+                  onPressed: () => navigate(i),
+                  style: TextButton.styleFrom(
+                    foregroundColor: tab == i ? Colors.white : muted,
+                    backgroundColor: tab == i ? iris : Colors.transparent,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 17,
+                      vertical: 14,
+                    ),
+                  ),
+                  child: Text(
+                    labels[i],
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ),
+            const Spacer(),
+          ],
+          PopupMenuButton<String>(
+            tooltip: 'Account',
+            onSelected: (x) {
+              if (x == 'refresh') {
+                refresh();
+                return;
+              }
+              if (x == 'logout') {
+                refresh(() async {
+                  await db!.signOut();
+                  id = '';
+                  admin = false;
+                  tab = 0;
+                  search = '';
+                  searching = false;
+                  members = {};
+                  records = [];
+                });
+                return;
+              }
+              setState(() {
+                id = x;
+                admin = x == 'c';
+                tab = 0;
+                search = '';
+                searching = false;
+              });
+            },
+            itemBuilder: (_) => db == null
+                ? [
+                    for (final x in houses.keys)
+                      PopupMenuItem(value: x, child: Text(houses[x]!)),
+                  ]
+                : const [
+                    PopupMenuItem(value: 'refresh', child: Text('Refresh')),
+                    PopupMenuItem(value: 'logout', child: Text('Sign out')),
+                  ],
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: wide ? 140 : 105),
+                  child: Text(
+                    who,
+                    overflow: TextOverflow.ellipsis,
+                    style: small,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                const Icon(Icons.expand_more, size: 18, color: muted),
+                const SizedBox(height: 48),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+    final page = ListView(
+      key: ValueKey('$id-$tab'),
+      padding: EdgeInsets.fromLTRB(
+        phone ? 22 : 40,
+        phone ? 22 : 50,
+        phone ? 22 : 40,
+        54,
+      ),
+      children: [
+        if (error.isNotEmpty) feedback(),
+        if (tab == 0) ...[
+          scene(phone ? 142 : 212),
+          SizedBox(height: phone ? 32 : 44),
+        ],
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                tab == 0 ? 'What’s new' : title,
+                style: display(phone ? 36 : 52),
+              ),
+            ),
+            IconButton(
+              tooltip: 'Search',
+              onPressed: () => setState(() {
+                searching = !searching;
+                search = '';
+              }),
+              icon: Icon(searching ? Icons.close : Icons.search_rounded),
+            ),
+            if (actions.isNotEmpty) ...[
+              const SizedBox(width: 6),
+              Tooltip(
+                message: 'Create',
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(46, 46),
+                    padding: EdgeInsets.symmetric(horizontal: phone ? 0 : 18),
+                  ),
+                  onPressed: choose,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.add, size: 21),
+                      if (!phone) const Text('  Create'),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+        const SizedBox(height: 18),
+        AnimatedSize(
+          duration: duration,
+          curve: Curves.easeOutCubic,
+          child: searching
+              ? Padding(
+                  padding: const EdgeInsets.only(bottom: 16),
+                  child: TextField(
+                    autofocus: true,
+                    onChanged: (v) => setState(() => search = v),
+                    decoration: const InputDecoration(
+                      hintText: 'Search this section',
+                      prefixIcon: Icon(Icons.search),
+                    ),
+                  ),
+                )
+              : const SizedBox.shrink(),
+        ),
+        if (tab == 2)
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            leading: const Icon(Icons.people_outline),
+            title: const Text('Household directory'),
+            children: [
+              for (final name in members.values) ListTile(title: Text(name)),
+            ],
+          ),
+        if (tab == 4) ...[
+          for (final k in groups[4])
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: Row(
+                children: [
+                  Text(
+                    k == 'Contribution'
+                        ? (admin ? 'Contributions' : 'Your contributions')
+                        : 'Shared expenses',
+                    style: small,
+                  ),
+                  const Spacer(),
+                  Flexible(
+                    child: Text(
+                      'Rs ${list.where((r) => r['kind'] == k).fold<int>(0, (s, r) => s + (r['amount'] as int))}',
+                      style: display(25),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          const SizedBox(height: 24),
+        ],
+        if (shown.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 52),
+            child: Center(
+              child: Text(
+                search.isEmpty ? 'No updates yet' : 'No matches found',
+                style: small,
+              ),
+            ),
+          ),
+        for (final r in shown) card(r),
+      ],
+    );
+    return Scaffold(
+      body: SafeArea(
+        child: Column(
+          children: [
+            header,
+            Expanded(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 960),
+                  child: reveal(page),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+      bottomNavigationBar: wide
           ? null
           : NavigationBar(
+              backgroundColor: paper,
+              surfaceTintColor: Colors.transparent,
+              indicatorColor: const Color(0xffe1ece3),
+              height: 72,
               selectedIndex: tab,
               onDestinationSelected: navigate,
+              animationDuration: duration,
+              labelBehavior:
+                  NavigationDestinationLabelBehavior.onlyShowSelected,
               destinations: [
                 for (int i = 0; i < 5; i++)
-                  NavigationDestination(icon: Icon(icons[i]), label: labels[i]),
+                  NavigationDestination(
+                    icon: Icon(icons[i], size: 23),
+                    label: labels[i],
+                  ),
               ],
             ),
     );

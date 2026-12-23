@@ -15,6 +15,8 @@ void main() {
   });
   testWidgets('Report a public issue', (t) async {
     await t.pumpWidget(const MaterialApp(home: Board()));
+    await t.tap(find.byTooltip('Create'));
+    await t.pumpAndSettle();
     await t.tap(find.text('Issue').first);
     await t.pumpAndSettle();
     await t.enterText(find.byType(TextFormField).first, 'Burst pipe');
