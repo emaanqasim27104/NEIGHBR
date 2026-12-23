@@ -70,6 +70,13 @@ Future<void> main() async {
   );
 }
 
+List<String> parseOptions(String raw) => raw
+    .split('\n')
+    .map((v) => v.trim())
+    .where((v) => v.isNotEmpty)
+    .toSet()
+    .toList();
+
 class Board extends StatefulWidget {
   const Board({super.key});
   @override
@@ -101,6 +108,7 @@ class _Board extends State<Board> {
   @override
   void initState() {
     super.initState();
+    if (db == null) demo();
     if (db != null) {
       id = '';
       search = '';
@@ -132,6 +140,7 @@ class _Board extends State<Board> {
         if (!people.any((m) => m['id'] == uid))
           throw Exception('Ask the administrator to enroll your account.');
         final data = await db!.read('entries?order=id.desc');
+        await loadExtras();
         members = {
           for (final m in people) m['id'] as String: m['label'] as String,
         };
@@ -342,14 +351,402 @@ class _Board extends State<Board> {
     password.clear();
   }
 
+  String view = 'Feed', filter = 'All';
+  List<RowData> activities = [];
+
+  final demoVotes = <String, int>{};
+  bool ended(RowData a) =>
+      !DateTime.parse(a['deadline']).isAfter(DateTime.now());
+  bool done(RowData r) => const [
+    'Closed',
+    'Resolved',
+    'Completed',
+    'Unable to Proceed',
+  ].contains(r['status']);
+  String stamp(DateTime d) {
+    final l = MaterialLocalizations.of(context);
+    return '${l.formatMediumDate(d.toLocal())}  ·  ${l.formatTimeOfDay(TimeOfDay.fromDateTime(d.toLocal()))}';
+  }
+
+  void demo() {
+    for (int i = 0; i < records.length; i++) {
+      records[i]['id'] = records.length - i;
+    }
+    activities = [
+      {
+        'id': 1,
+        'title': 'Which park upgrade comes first?',
+        'kind': 'Poll',
+        'choices': ['More shade', 'New benches', 'A walking path'],
+        'counts': [1, 0, 1],
+        'detail': 'Help choose our next shared project.',
+        'deadline': DateTime.now()
+            .add(const Duration(days: 4))
+            .toIso8601String(),
+      },
+      {
+        'id': 2,
+        'title': 'Sunset picnic',
+        'kind': 'Event',
+        'choices': ['Going', 'Maybe', 'Can’t go'],
+        'counts': [1, 1, 0],
+        'detail': 'Meet by the east gate. Bring a picnic blanket.',
+        'deadline': DateTime.now()
+            .add(const Duration(days: 6))
+            .toIso8601String(),
+      },
+    ];
+    demoVotes.addAll({'b-1': 0, 'c-1': 2, 'b-2': 0, 'c-2': 1});
+  }
+
+  Future<void> loadExtras() async {
+    activities = await db!.read('rpc/activity_feed');
+  }
+
+  void changeView(String v) => setState(() {
+    tab = 0;
+    view = v;
+    filter = 'All';
+    search = '';
+    searching = false;
+  });
+  Future<void> respond(RowData a, int choice) async {
+    if (ended(a)) {
+      setState(() {});
+      return;
+    }
+    if (db != null) {
+      await refresh(() async {
+        await db!.send('rest/v1/rpc/respond', {'a': a['id'], 'c': choice});
+      });
+    } else {
+      final key = '$id-${a['id']}';
+      setState(() {
+        final prior = demoVotes[key];
+        if (prior != null) a['counts'][prior]--;
+        a['counts'][choice]++;
+        demoVotes[key] = choice;
+      });
+    }
+  }
+
+  Future<void> publish(String kind) async {
+    final poll = kind == 'Poll';
+    final form = GlobalKey<FormState>();
+    var title = '', detail = '', options = '';
+    DateTime? date;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, update) => AlertDialog(
+          title: Text(poll ? 'Create poll' : 'Plan event', style: display(29)),
+          content: SingleChildScrollView(
+            child: Form(
+              key: form,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextFormField(
+                    maxLength: 100,
+                    decoration: InputDecoration(
+                      labelText: poll ? 'Question' : 'Event name',
+                    ),
+                    onChanged: (v) => title = v.trim(),
+                    validator: (_) => title.isEmpty ? 'Enter a title' : null,
+                  ),
+                  TextFormField(
+                    decoration: InputDecoration(
+                      labelText: poll ? 'Context' : 'Location and details',
+                    ),
+                    maxLength: 500,
+                    maxLines: 2,
+                    onChanged: (v) => detail = v.trim(),
+                  ),
+                  if (poll)
+                    TextFormField(
+                      maxLines: 3,
+                      decoration: const InputDecoration(
+                        labelText: 'Options, one per line',
+                      ),
+                      onChanged: (v) => options = v,
+                      validator: (_) {
+                        final n = parseOptions(options).length;
+                        return n < 2 || n > 5
+                            ? 'Use 2 to 5 distinct options'
+                            : null;
+                      },
+                    ),
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.calendar_today_outlined),
+                    label: Text(
+                      date == null
+                          ? (poll ? 'Choose closing time' : 'Choose start time')
+                          : stamp(date!),
+                    ),
+                    onPressed: () async {
+                      final now = DateTime.now();
+                      final day = await showDatePicker(
+                        context: ctx,
+                        firstDate: now,
+                        lastDate: DateTime(now.year + 3),
+                        initialDate: date ?? now,
+                      );
+                      if (day == null || !ctx.mounted) return;
+                      final time = await showTimePicker(
+                        context: ctx,
+                        initialTime: TimeOfDay.now(),
+                      );
+                      if (time != null && ctx.mounted)
+                        update(
+                          () => date = DateTime(
+                            day.year,
+                            day.month,
+                            day.day,
+                            time.hour,
+                            time.minute,
+                          ),
+                        );
+                    },
+                  ),
+                  if (date != null && !date!.isAfter(DateTime.now()))
+                    const Text('Choose a future time.'),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: date == null || !date!.isAfter(DateTime.now())
+                  ? null
+                  : () {
+                      if (form.currentState!.validate())
+                        Navigator.pop(ctx, true);
+                    },
+              child: const Text('Publish'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final choices = poll
+        ? parseOptions(options)
+        : ['Going', 'Maybe', 'Can’t go'];
+    final RowData data = {
+      'kind': kind,
+      'title': title,
+      'detail': detail,
+      'deadline': date!.toUtc().toIso8601String(),
+      'choices': choices,
+    };
+    await refresh(() async {
+      if (db == null) {
+        activities.insert(0, {
+          ...data,
+          'id': activities.length + 1,
+          'counts': List<int>.filled(choices.length, 0),
+        });
+      } else {
+        await db!.send('rest/v1/activities', data);
+      }
+      view = poll ? 'Polls' : 'Events';
+      tab = 0;
+      searching = false;
+      search = '';
+    });
+  }
+
+  Widget activity(RowData a) {
+    final isPoll = a['kind'] == 'Poll', closed = ended(a);
+    final List choices = a['choices'];
+    final counts = List<int>.from(a['counts']);
+    final total = counts.fold<int>(0, (x, y) => x + y);
+    final int? mine = db == null ? demoVotes['$id-${a['id']}'] : a['mine'];
+    return Container(
+      margin: const EdgeInsets.only(bottom: 18),
+      padding: const EdgeInsets.all(22),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            closed
+                ? (isPoll ? 'Poll closed' : 'Event started')
+                : '${isPoll ? "Closes" : "Starts"}  ·  ${stamp(DateTime.parse(a['deadline']))}',
+            style: small,
+          ),
+          const SizedBox(height: 14),
+          Text(a['title'], style: display(28)),
+          if (a['detail'] != '') Text(a['detail']),
+          const SizedBox(height: 12),
+          for (int i = 0; i < choices.length; i++)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Material(
+                color: mine == i ? const Color(0xffdcebe2) : paper,
+                borderRadius: BorderRadius.circular(15),
+                child: InkWell(
+                  onTap: closed ? null : () => respond(a, i),
+                  borderRadius: BorderRadius.circular(15),
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      children: [
+                        Row(
+                          children: [
+                            Icon(
+                              mine == i
+                                  ? Icons.check_circle_rounded
+                                  : Icons.circle_outlined,
+                              size: 18,
+                              color: iris,
+                            ),
+                            const SizedBox(width: 9),
+                            Expanded(child: Text(choices[i])),
+                            Text(
+                              isPoll && total > 0
+                                  ? '${(counts[i] * 100 / total).round()}%'
+                                  : '${counts[i]}',
+                              style: small,
+                            ),
+                          ],
+                        ),
+                        if (isPoll) ...[
+                          const SizedBox(height: 9),
+                          TweenAnimationBuilder<double>(
+                            duration: Duration(
+                              milliseconds:
+                                  MediaQuery.disableAnimationsOf(context)
+                                  ? 0
+                                  : 380,
+                            ),
+                            tween: Tween(
+                              begin: 0.0,
+                              end: total == 0 ? 0.0 : counts[i] / total,
+                            ),
+                            builder: (_, v, __) => LinearProgressIndicator(
+                              value: v,
+                              backgroundColor: line,
+                              color: iris,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          const SizedBox(height: 16),
+          Text(
+            '$total ${total == 1 ? "response" : "responses"}${mine != null && !closed ? "  ·  Tap to change" : ""}',
+            style: small,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget shortcuts() => Padding(
+    padding: const EdgeInsets.only(bottom: 18),
+    child: Row(
+      children: [
+        for (final v in ['Feed', 'Polls', 'Events'])
+          Expanded(
+            child: InkWell(
+              onTap: () => changeView(v),
+              borderRadius: BorderRadius.circular(30),
+              child: AnimatedContainer(
+                duration: Duration(
+                  milliseconds: MediaQuery.disableAnimationsOf(context)
+                      ? 0
+                      : 240,
+                ),
+                decoration: BoxDecoration(
+                  color: view == v ? iris : Colors.transparent,
+                  borderRadius: BorderRadius.circular(30),
+                ),
+                alignment: Alignment.center,
+                height: 42,
+                child: Text(
+                  v,
+                  style: small.copyWith(
+                    color: view == v ? Colors.white : muted,
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
+  Widget metrics() {
+    final issues = records
+        .where((r) => r['kind'] == 'Issue' && !done(r))
+        .length;
+    final repairs = records
+        .where((r) => r['kind'] == 'Maintenance' && !done(r))
+        .length;
+    final polls = activities
+        .where((r) => r['kind'] == 'Poll' && !ended(r))
+        .length;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 22),
+      padding: const EdgeInsets.symmetric(vertical: 14),
+      decoration: BoxDecoration(
+        color: const Color(0xffe8efe8),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        children: [
+          for (final (count, label, index) in [
+            (issues, 'Open issues', 1),
+            (repairs, 'Repairs', 3),
+            (polls, 'Live polls', 0),
+          ])
+            Expanded(
+              child: InkWell(
+                onTap: () {
+                  if (index == 0) {
+                    changeView('Polls');
+                  } else {
+                    navigate(index);
+                    setState(() => filter = 'Open');
+                  }
+                },
+                child: Column(
+                  children: [
+                    Text('$count', style: display(29)),
+                    Text(label, style: small, textAlign: TextAlign.center),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   bool searching = false;
   String search = '';
   void navigate(int i) => setState(() {
     tab = i;
+    view = 'Feed';
+    filter = 'All';
     search = '';
     searching = false;
   });
   IconData symbol(String k) => switch (k) {
+    'Poll' => Icons.poll_outlined,
+    'Event' => Icons.event_outlined,
     'Alert' => Icons.campaign_rounded,
     'Notice' => Icons.push_pin_outlined,
     'Maintenance' => Icons.handyman_outlined,
@@ -431,21 +828,44 @@ class _Board extends State<Board> {
     final list = records
         .where((r) => visible(r, id, admin) && groups[tab].contains(r['kind']))
         .toList();
+    final special = tab == 0 && view != 'Feed';
+    final activityKind = view == 'Polls' ? 'Poll' : 'Event';
+    final active = activities
+        .where(
+          (a) =>
+              a['kind'] == activityKind &&
+              ('${a['title']} ${a['detail']}').toLowerCase().contains(
+                search.toLowerCase(),
+              ),
+        )
+        .toList();
     final actions =
-        (tab == 0 ? ['Issue', 'Private', 'Maintenance'] : groups[tab]).where(
-          (k) =>
-              admin ||
-              ['Issue', 'Private', 'Maintenance', 'Discussion'].contains(k),
-        );
-    final wide = MediaQuery.sizeOf(context).width >= 960 && id.isNotEmpty;
+        (special
+                ? [activityKind]
+                : tab == 0
+                ? [
+                    'Issue',
+                    'Private',
+                    'Maintenance',
+                    if (admin) ...['Poll', 'Event'],
+                  ]
+                : groups[tab])
+            .where(
+              (k) =>
+                  admin ||
+                  ['Issue', 'Private', 'Maintenance', 'Discussion'].contains(k),
+            );
+    final wide = MediaQuery.sizeOf(context).width >= 1040 && id.isNotEmpty;
     final shown = list.where(
-      (r) => [
-        r['title'],
-        r['kind'],
-        r['detail'],
-        r['status'],
-        r['id'],
-      ].join(' ').toLowerCase().contains(search.toLowerCase()),
+      (r) =>
+          (filter == 'All' || (filter == 'Open' ? !done(r) : done(r))) &&
+          [
+            r['title'],
+            r['kind'],
+            r['detail'],
+            r['status'],
+            r['id'],
+          ].join(' ').toLowerCase().contains(search.toLowerCase()),
     );
     final reduce = MediaQuery.disableAnimationsOf(context);
     final duration = Duration(milliseconds: reduce ? 0 : 360);
@@ -613,6 +1033,10 @@ class _Board extends State<Board> {
         ),
       );
     Future<void> choose() async {
+      if (special) {
+        await publish(activityKind);
+        return;
+      }
       if (actions.length == 1) {
         await edit(actions.first);
         return;
@@ -650,7 +1074,13 @@ class _Board extends State<Board> {
           ),
         ),
       );
-      if (kind != null && mounted) await edit(kind);
+      if (kind != null && mounted) {
+        if (kind == 'Poll' || kind == 'Event') {
+          await publish(kind);
+        } else {
+          await edit(kind);
+        }
+      }
     }
 
     final who = members[id] ?? 'Resident';
@@ -698,11 +1128,14 @@ class _Board extends State<Board> {
                 return;
               }
               if (x == 'logout') {
+                activities = [];
                 refresh(() async {
                   await db!.signOut();
                   id = '';
                   admin = false;
                   tab = 0;
+                  view = 'Feed';
+                  filter = 'All';
                   search = '';
                   searching = false;
                   members = {};
@@ -714,6 +1147,8 @@ class _Board extends State<Board> {
                 id = x;
                 admin = x == 'c';
                 tab = 0;
+                view = 'Feed';
+                filter = 'All';
                 search = '';
                 searching = false;
               });
@@ -748,7 +1183,7 @@ class _Board extends State<Board> {
       ),
     );
     final page = ListView(
-      key: ValueKey('$id-$tab'),
+      key: ValueKey('$id-$tab-$view'),
       padding: EdgeInsets.fromLTRB(
         phone ? 22 : 40,
         phone ? 22 : 50,
@@ -758,14 +1193,21 @@ class _Board extends State<Board> {
       children: [
         if (error.isNotEmpty) feedback(),
         if (tab == 0) ...[
-          scene(phone ? 142 : 212),
-          SizedBox(height: phone ? 32 : 44),
+          if (!special) ...[
+            scene(phone ? 126 : 175),
+            const SizedBox(height: 18),
+          ],
+          shortcuts(),
         ],
         Row(
           children: [
             Expanded(
               child: Text(
-                tab == 0 ? 'What’s new' : title,
+                special
+                    ? (view == 'Polls' ? 'Have your say' : 'Events')
+                    : tab == 0
+                    ? 'What’s new'
+                    : title,
                 style: display(phone ? 36 : 52),
               ),
             ),
@@ -817,50 +1259,80 @@ class _Board extends State<Board> {
                 )
               : const SizedBox.shrink(),
         ),
-        if (tab == 2)
-          ExpansionTile(
-            tilePadding: EdgeInsets.zero,
-            leading: const Icon(Icons.people_outline),
-            title: const Text('Household directory'),
-            children: [
-              for (final name in members.values) ListTile(title: Text(name)),
-            ],
-          ),
-        if (tab == 4) ...[
-          for (final k in groups[4])
+        if (special) ...[
+          if (active.isEmpty)
             Padding(
-              padding: const EdgeInsets.symmetric(vertical: 10),
-              child: Row(
-                children: [
-                  Text(
-                    k == 'Contribution'
-                        ? (admin ? 'Contributions' : 'Your contributions')
-                        : 'Shared expenses',
-                    style: small,
-                  ),
-                  const Spacer(),
-                  Flexible(
-                    child: Text(
-                      'Rs ${list.where((r) => r['kind'] == k).fold<int>(0, (s, r) => s + (r['amount'] as int))}',
-                      style: display(25),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          const SizedBox(height: 24),
-        ],
-        if (shown.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 52),
-            child: Center(
+              padding: const EdgeInsets.symmetric(vertical: 36),
               child: Text(
-                search.isEmpty ? 'No updates yet' : 'No matches found',
+                search.isNotEmpty
+                    ? 'No matches found'
+                    : admin
+                    ? 'Use + to publish the first one.'
+                    : 'No ${view.toLowerCase()} published yet.',
                 style: small,
               ),
             ),
-          ),
-        for (final r in shown) card(r),
+          for (final a in active) activity(a),
+        ] else ...[
+          if (tab == 0 && !searching) metrics(),
+          if (tab == 1 || tab == 3)
+            Wrap(
+              spacing: 8,
+              children: [
+                for (final x in ['All', 'Open', 'Finished'])
+                  ChoiceChip(
+                    label: Text(x),
+                    showCheckmark: false,
+                    selected: filter == x,
+                    onSelected: (_) => setState(() => filter = x),
+                  ),
+              ],
+            ),
+          if (tab == 2)
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              leading: const Icon(Icons.people_outline),
+              title: const Text('Household directory'),
+              children: [
+                for (final name in members.values) ListTile(title: Text(name)),
+              ],
+            ),
+          if (tab == 4) ...[
+            for (final k in groups[4])
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: Row(
+                  children: [
+                    Text(
+                      k == 'Contribution'
+                          ? (admin ? 'Contributions' : 'Your contributions')
+                          : 'Shared expenses',
+                      style: small,
+                    ),
+                    const Spacer(),
+                    Flexible(
+                      child: Text(
+                        'Rs ${list.where((r) => r['kind'] == k).fold<int>(0, (s, r) => s + (r['amount'] as int))}',
+                        style: display(25),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            const SizedBox(height: 24),
+          ],
+          if (shown.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 52),
+              child: Center(
+                child: Text(
+                  search.isEmpty ? 'No updates yet' : 'No matches found',
+                  style: small,
+                ),
+              ),
+            ),
+          for (final r in shown) card(r),
+        ],
       ],
     );
     return Scaffold(
