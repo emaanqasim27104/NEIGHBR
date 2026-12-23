@@ -1,0 +1,39 @@
+name: NEIGHBR Android and web
+on: [push, workflow_dispatch]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Import Flutter sources once
+        if: hashFiles('NEIGHBR.zip') != ''
+        run: |
+          unzip -q NEIGHBR.zip
+          git rm NEIGHBR.zip
+          git add .
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Import Flutter source, tests and Supabase schema'
+          git push origin HEAD:main
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.32.8'
+          cache: true
+      - run: flutter pub get
+      - run: flutter test
+      - name: Build connected Android APK
+        run: flutter build apk --debug --dart-define=URL=https://wiucsemdcvrybtzaazzq.supabase.co --dart-define=KEY=sb_publishable_xA7UFNBdu9wFVkex-59EpQ_MhQovzMG
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NEIGHBR-Android
+          path: build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+      - run: flutter build web --dart-define=URL=https://wiucsemdcvrybtzaazzq.supabase.co --dart-define=KEY=sb_publishable_xA7UFNBdu9wFVkex-59EpQ_MhQovzMG
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NEIGHBR-web
+          path: build/web
