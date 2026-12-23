@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'package:http/http.dart' as http;
 import 'sky.dart';
 import 'package:flutter/material.dart';
 import 'backend.dart';
@@ -63,6 +65,7 @@ class _Board extends State<Board> {
 
   @override
   void dispose() {
+    code.dispose();
     email.dispose();
     password.dispose();
     super.dispose();
@@ -229,6 +232,45 @@ class _Board extends State<Board> {
     });
   }
 
+  bool recovery=false, sent=false;
+  final code=TextEditingController();
+  String recoveryEmail='';
+  Future<void> requestCode() async {
+    final address=email.text.trim();
+    if(!address.contains('@')) throw Exception('Enter your account email first.');
+    await db!.send('auth/v1/recover',{'email':address});
+    recoveryEmail=address;
+    code.clear();
+    password.clear();
+    sent=true;
+  }
+
+  Future<void> setPassword() async {
+    if(password.text.length<10 || code.text.trim().isEmpty) {
+      throw Exception('Paste the reset link and at least 10 password characters.');
+    }
+    final link=Uri.tryParse(code.text.trim());
+    final hash=link?.queryParameters['token'];
+    if(link==null || link.scheme!='https' || link.host!=Uri.parse(url).host ||
+        link.path!='/auth/v1/verify' || link.queryParameters['type']!='recovery' ||
+        hash==null || hash.isEmpty) {
+      throw Exception('Copy the unopened Reset password link from your latest email.');
+    }
+    final result=await db!.send('auth/v1/verify',{'token_hash':hash,'type':'recovery'});
+    if((result['user']['email'] as String).toLowerCase()!=recoveryEmail.toLowerCase()){
+      throw Exception('The email does not match. Request a new link.');
+    }
+    final response=await http.put(Uri.parse('$url/auth/v1/user'),
+      headers:{...db!.headers,'Authorization':'Bearer ${result['access_token']}'},
+      body:jsonEncode({'password':password.text})).timeout(const Duration(seconds:20));
+    code.clear();
+    sent=false;
+    if(response.statusCode!=200) throw Exception('Password update failed. Request another link and choose a strong password.');
+    recovery=false;
+    await db!.signInWithPassword(email:recoveryEmail,password:password.text);
+    password.clear();
+  }
+
   String search = '';
   void navigate(int i) => setState(() {tab=i; search='';});
   IconData symbol(String k) => switch(k) {
@@ -362,33 +404,36 @@ class _Board extends State<Board> {
                     if (error.isNotEmpty)
                       Text(error, style: const TextStyle(color: Colors.red)),
                     if (id.isEmpty) ...[
-                      const Text(
-                        'Resident sign in',
-                        style: TextStyle(fontSize: 26),
-                      ),
-                      const SizedBox(height: 20),
-                      TextField(
-                        controller: email,
-                        decoration: const InputDecoration(labelText: 'Email'),
-                      ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: password,
-                        obscureText: true,
-                        decoration: const InputDecoration(
-                          labelText: 'Password',
-                        ),
-                      ),
-                      FilledButton(
-                        onPressed: () => refresh(() async {
-                          await db!.signInWithPassword(
-                            email: email.text.trim(),
-                            password: password.text,
-                          );
+                      Text(recovery?'Set your password':'Resident sign in',
+                        style:const TextStyle(fontSize:26,fontWeight:FontWeight.bold)),
+                      const SizedBox(height:20),
+                      TextField(controller:email,enabled:!sent,keyboardType:TextInputType.emailAddress,
+                        decoration:const InputDecoration(labelText:'Email')),
+                      const SizedBox(height:12),
+                      if(sent)...[
+                        const Text('In your email, press and hold Reset password, then choose Copy link. Paste it below without opening it.'),
+                        const SizedBox(height:12),
+                        TextField(controller:code,obscureText:true,enableSuggestions:false,autocorrect:false,
+                          decoration:const InputDecoration(labelText:'Private reset link')),
+                        const SizedBox(height:12),
+                      ],
+                      if(!recovery || sent) TextField(controller:password,obscureText:true,
+                        decoration:InputDecoration(labelText:recovery?'New password (10+ characters)':'Password')),
+                      const SizedBox(height:18),
+                      FilledButton(onPressed:()=>refresh(() async {
+                        if(!recovery){
+                          await db!.signInWithPassword(email:email.text.trim(),password:password.text);
                           password.clear();
-                        }),
-                        child: const Text('Sign in'),
-                      ),
+                        } else if(sent) {
+                          await setPassword();
+                        } else {
+                          await requestCode();
+                        }
+                      }),child:Text(!recovery?'Sign in':sent?'Save password and sign in':'Send reset email')),
+                      if(sent) TextButton(onPressed:()=>refresh(requestCode),child:const Text('Resend email')),
+                      TextButton(onPressed:()=>setState((){
+                        recovery=!recovery;sent=false;error='';password.clear();code.clear();
+                      }),child:Text(recovery?'Back to sign in':'Set or reset password')),
                     ] else ...[
                       Container(
                         clipBehavior:Clip.antiAlias,
